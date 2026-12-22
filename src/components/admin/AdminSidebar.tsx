@@ -6,6 +6,7 @@ import {
   Building2,
   ExternalLink,
   Eye,
+  Image as ImageIcon,
   LayoutDashboard,
   Link2,
   Loader2,
@@ -44,6 +45,7 @@ const NAV_ITEMS: {
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { id: "profile", label: "Shop Profile", icon: Store },
   { id: "links", label: "Manage Links", icon: Link2 },
+  { id: "storefront", label: "Storefront Gallery", icon: ImageIcon },
   { id: "appearance", label: "Theme Studio", icon: Palette },
   { id: "preview", label: "Live View", icon: Eye },
   { id: "settings", label: "Settings", icon: Settings },
@@ -171,7 +173,9 @@ export function AdminSidebar({
         <p className="px-3 mb-2 text-[10px] font-bold text-slate-400 uppercase tracking-widest">
           Shop Management
         </p>
-        {NAV_ITEMS.map((item) => {
+        {NAV_ITEMS.filter(
+          (item) => item.id !== "storefront" || isPlatformOwner
+        ).map((item) => {
           const Icon = item.icon;
           const isActive = activeTab === item.id;
           const disabled = !activeShop;

@@ -69,6 +69,54 @@ export type FontStyle = "sans" | "jakarta" | "playfair" | "space" | "mono";
 export type ProfileShape = "circle" | "rounded" | "square";
 export type AnimationStyle = "none" | "fade" | "slide" | "pop";
 
+export interface StorefrontImageItem {
+  id: string;
+  url: string;
+  title: string;
+  caption?: string;
+  visible: boolean;
+  order: number;
+}
+
+export interface StorefrontGallerySection {
+  id: string;
+  title: string;
+  visible: boolean;
+  order: number;
+  items: StorefrontImageItem[];
+}
+
+export interface StorefrontHighlight {
+  id: string;
+  title: string;
+  description: string;
+  icon: "sparkles" | "shield" | "award" | "clock" | "heart" | "star" | "check";
+}
+
+export interface StorefrontPromoBanner {
+  enabled: boolean;
+  imageUrl: string;
+  headline: string;
+  subheadline: string;
+  ctaLabel: string;
+  ctaUrl: string;
+}
+
+export interface StorefrontBrandColors {
+  primary?: string;
+  secondary?: string;
+  background?: string;
+  accent?: string;
+}
+
+export interface StorefrontConfig {
+  heroBanners: StorefrontImageItem[];
+  gallerySections: StorefrontGallerySection[];
+  highlights: StorefrontHighlight[];
+  promoBanner: StorefrontPromoBanner;
+  brandColors: StorefrontBrandColors;
+}
+
 export interface AppearanceSettings {
   id?: string;
   profileId?: string;
@@ -90,6 +138,7 @@ export interface AppearanceSettings {
   fontStyle: FontStyle;
   profileShape: ProfileShape;
   animationStyle: AnimationStyle;
+  storefrontConfig?: StorefrontConfig | null;
 }
 
 export interface ClickEvent {
@@ -163,6 +212,7 @@ export type AdminTab =
   | "dashboard"
   | "profile"
   | "links"
+  | "storefront"
   | "appearance"
   | "preview"
   | "settings";

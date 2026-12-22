@@ -10,6 +10,7 @@ import {
 } from "@/lib/auth-server";
 import { RESERVED_SHOP_SLUGS, sanitizeShopSlug } from "@/lib/branding";
 import { THEME_PRESETS } from "@/lib/themes";
+import { sanitizeStorefrontConfig } from "@/lib/shop-categories";
 import { isSafeImageSource, validateLinkUrl } from "@/lib/url";
 import { createServiceRoleClient } from "@/utils/supabase/server";
 import {
@@ -23,6 +24,7 @@ import {
   ShopAdminAssignment,
   ShopProfile,
   ShopWorkspaceData,
+  StorefrontConfig,
 } from "@/types";
 
 const UUID_REGEX =
@@ -512,21 +514,21 @@ export async function updateProfileAction(
     if (partial.address !== undefined) {
       updatePayload.address = partial.address.trim().slice(0, 400);
     }
-    if (partial.profileImage !== undefined) {
+    if (partial.profileImage !== undefined && isPlatformOwner) {
       const img = partial.profileImage.trim();
       if (img && !isSafeImageSource(img)) {
         return { ok: false, error: "Invalid profile image URL." };
       }
       updatePayload.profile_image = img;
     }
-    if (partial.coverImage !== undefined) {
+    if (partial.coverImage !== undefined && isPlatformOwner) {
       const img = partial.coverImage.trim();
       if (img && !isSafeImageSource(img)) {
         return { ok: false, error: "Invalid cover image URL." };
       }
       updatePayload.cover_image = img;
     }
-    if (partial.showCoverImage !== undefined) {
+    if (partial.showCoverImage !== undefined && isPlatformOwner) {
       updatePayload.show_cover_image = Boolean(partial.showCoverImage);
     }
     if (partial.phone !== undefined) {
@@ -953,10 +955,23 @@ export async function updateAppearanceAction(
       return { ok: false, error: "Invalid profile identifier." };
     }
 
-    const { supabase } = await requireProfileAccess(profileId);
+    const { supabase, isPlatformOwner } = await requireProfileAccess(profileId);
 
-    if (settings.backgroundImage && !isSafeImageSource(settings.backgroundImage)) {
-      return { ok: false, error: "Invalid background image URL." };
+    let safeBackgroundImage = settings.backgroundImage;
+    if (isPlatformOwner) {
+      if (
+        safeBackgroundImage &&
+        !isSafeImageSource(safeBackgroundImage)
+      ) {
+        return { ok: false, error: "Invalid background image URL." };
+      }
+    } else {
+      const { data: existingApp } = await supabase
+        .from("appearance")
+        .select("background_image")
+        .eq("profile_id", profileId)
+        .maybeSingle();
+      safeBackgroundImage = existingApp?.background_image ?? "";
     }
 
     const cssFields = [
@@ -984,7 +999,7 @@ export async function updateAppearanceAction(
         background_type: settings.backgroundType,
         background_color: settings.backgroundColor,
         background_gradient: settings.backgroundGradient,
-        background_image: settings.backgroundImage,
+        background_image: safeBackgroundImage,
         background_overlay_opacity: Math.min(
           0.95,
           Math.max(0, Number(settings.backgroundOverlayOpacity) || 0)
@@ -1020,6 +1035,55 @@ export async function updateAppearanceAction(
     if (prof?.username) revalidatePath(`/${prof.username}`);
     revalidatePath("/admin");
     return { ok: true };
+  } catch (err) {
+    return handleAuthOrError(err);
+  }
+}
+
+export async function updateStorefrontConfigAction(
+  profileId: string,
+  config: StorefrontConfig
+): Promise<ActionResult<StorefrontConfig>> {
+  try {
+    if (!UUID_REGEX.test(profileId)) {
+      return { ok: false, error: "Invalid profile identifier." };
+    }
+
+    const { supabase } = await requirePlatformOwner();
+    const sanitized = sanitizeStorefrontConfig(config);
+    if (!sanitized) {
+      return { ok: false, error: "Invalid storefront configuration." };
+    }
+
+    const { error } = await supabase
+      .from("appearance")
+      .update({ storefront_config: sanitized })
+      .eq("profile_id", profileId);
+
+    if (error) {
+      if (
+        error.message.includes("storefront_config") ||
+        error.code === "PGRST204"
+      ) {
+        return {
+          ok: false,
+          error:
+            "Please run supabase/migrations/008_universal_shop_redesign.sql in Supabase SQL Editor first.",
+        };
+      }
+      return { ok: false, error: error.message };
+    }
+
+    const { data: prof } = await supabase
+      .from("profiles")
+      .select("username")
+      .eq("id", profileId)
+      .maybeSingle();
+
+    revalidatePath("/");
+    if (prof?.username) revalidatePath(`/${prof.username}`);
+    revalidatePath("/admin");
+    return { ok: true, data: sanitized };
   } catch (err) {
     return handleAuthOrError(err);
   }

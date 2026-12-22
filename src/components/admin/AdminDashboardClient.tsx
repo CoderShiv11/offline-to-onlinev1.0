@@ -11,6 +11,7 @@ import {
   LinkItem,
   ShopProfile,
   ShopWorkspaceData,
+  StorefrontConfig,
 } from "@/types";
 import { PLATFORM_BRANDING } from "@/lib/branding";
 import { useToast } from "@/context/ToastContext";
@@ -21,6 +22,7 @@ import { DashboardSection } from "./DashboardSection";
 import { ProfileSection } from "./ProfileSection";
 import { LinksSection } from "./LinksSection";
 import { AppearanceSection } from "./AppearanceSection";
+import { StorefrontMediaSection } from "./StorefrontMediaSection";
 import { PreviewSection } from "./PreviewSection";
 import { SettingsSection } from "./SettingsSection";
 import { LinkModal } from "./LinkModal";
@@ -41,6 +43,7 @@ import {
   updateAppearanceAction,
   updateLinkAction,
   updateProfileAction,
+  updateStorefrontConfigAction,
 } from "@/app/actions/admin";
 
 interface AdminDashboardClientProps {
@@ -65,6 +68,10 @@ const TAB_TITLES: Record<AdminTab, { title: string; subtitle: string }> = {
   appearance: {
     title: "Design Studio",
     subtitle: "Customize your storefront appearance",
+  },
+  storefront: {
+    title: "Storefront Gallery & Design",
+    subtitle: "Hero banners, category galleries, highlights & promo CTA",
   },
   preview: {
     title: "Live Preview",
@@ -438,6 +445,23 @@ export function AdminDashboardClient({
     }));
   };
 
+  const handleSaveStorefrontConfig = async (config: StorefrontConfig) => {
+    if (!activeShop) return { ok: false, error: "No shop selected." };
+    const res = await updateStorefrontConfigAction(
+      activeShop.profile.id,
+      config
+    );
+    if (res.ok) {
+      updateActiveShop((s) => ({
+        ...s,
+        appearance: { ...s.appearance, storefrontConfig: res.data },
+      }));
+    } else if (res.unauthorized) {
+      window.location.href = "/admin/login?error=unauthorized";
+    }
+    return res;
+  };
+
   const activeLinksCount = activeShop
     ? activeShop.links.filter((l) => l.enabled).length
     : 0;
@@ -613,11 +637,25 @@ export function AdminDashboardClient({
                 />
               )}
 
+              {activeTab === "storefront" && (
+                <StorefrontMediaSection
+                  profile={activeShop.profile}
+                  links={activeShop.links}
+                  appearance={activeShop.appearance}
+                  isPlatformOwner={isPlatformOwner}
+                  onSaveStorefrontConfig={handleSaveStorefrontConfig}
+                  onUnauthorized={() =>
+                    (window.location.href = "/admin/login?error=unauthorized")
+                  }
+                />
+              )}
+
               {activeTab === "appearance" && (
                 <AppearanceSection
                   profile={activeShop.profile}
                   links={activeShop.links}
                   appearance={activeShop.appearance}
+                  isPlatformOwner={isPlatformOwner}
                   onUpdateAppearance={(partial) =>
                     handleUpdateAppearance({
                       ...activeShop.appearance,

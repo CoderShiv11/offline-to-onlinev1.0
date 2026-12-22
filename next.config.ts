@@ -1,5 +1,8 @@
 import type { NextConfig } from "next";
 
+// Note: 'unsafe-inline' and 'unsafe-eval' are retained for Next.js 15 hydration
+// and Framer Motion inline styles; nonce-based CSP would force dynamic SSR on
+// every public ISR route (/ and /[slug]).
 const contentSecurityPolicy = [
   "default-src 'self'",
   "base-uri 'self'",
@@ -7,8 +10,8 @@ const contentSecurityPolicy = [
   "frame-ancestors 'self'",
   "object-src 'none'",
   "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-  "font-src 'self' data: https://fonts.gstatic.com",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self' data:",
   "img-src 'self' data: blob: https:",
   "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
 ].join("; ");

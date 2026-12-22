@@ -459,48 +459,57 @@ export function ProfileSection({
                 <input
                   type="text"
                   value={draft.profileImage}
+                  disabled={!isPlatformOwner}
                   onChange={(e) =>
                     updateDraft({ profileImage: e.target.value })
                   }
-                  placeholder="https://... or upload an image"
-                  className="flex-1 min-w-[200px] rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  placeholder={
+                    isPlatformOwner
+                      ? "https://... or upload an image"
+                      : "Managed by platform owner"
+                  }
+                  className="flex-1 min-w-[200px] rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-slate-900 disabled:bg-slate-50 disabled:text-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                 />
-                <input
-                  ref={avatarInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/gif"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    e.target.value = "";
-                    void handleStorageUpload(f, "avatar");
-                  }}
-                />
-                <button
-                  type="button"
-                  disabled={uploadingField !== null}
-                  onClick={() => avatarInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 transition-colors cursor-pointer"
-                >
-                  {uploadingField === "avatar" ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Upload className="h-3.5 w-3.5" />
-                  )}
-                  <span>
-                    {uploadingField === "avatar" ? "Uploading..." : "Upload"}
-                  </span>
-                </button>
-                {draft.profileImage && (
-                  <button
-                    type="button"
-                    disabled={uploadingField !== null}
-                    onClick={() => void handleStorageDelete("avatar")}
-                    className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-2 text-xs font-medium text-rose-600 hover:bg-rose-100 disabled:opacity-50 transition-colors cursor-pointer"
-                    title="Delete image"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                {isPlatformOwner && (
+                  <>
+                    <input
+                      ref={avatarInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        void handleStorageUpload(f, "avatar");
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={uploadingField !== null}
+                      onClick={() => avatarInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                      {uploadingField === "avatar" ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {uploadingField === "avatar" ? "Uploading..." : "Upload"}
+                      </span>
+                    </button>
+                    {draft.profileImage && (
+                      <button
+                        type="button"
+                        disabled={uploadingField !== null}
+                        onClick={() => void handleStorageDelete("avatar")}
+                        className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-2 text-xs font-medium text-rose-600 hover:bg-rose-100 disabled:opacity-50 transition-colors cursor-pointer"
+                        title="Delete image"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
               {(draft.profileImage ?? "").trim() &&
@@ -523,11 +532,13 @@ export function ProfileSection({
                   Header backdrop behind the profile avatar
                 </p>
               </div>
-              <Switch
-                checked={draft.showCoverImage}
-                onChange={(checked) => updateDraft({ showCoverImage: checked })}
-                label="Toggle cover image"
-              />
+              {isPlatformOwner && (
+                <Switch
+                  checked={draft.showCoverImage}
+                  onChange={(checked) => updateDraft({ showCoverImage: checked })}
+                  label="Toggle cover image"
+                />
+              )}
             </div>
 
             {draft.showCoverImage && (
@@ -544,48 +555,59 @@ export function ProfileSection({
                   <input
                     type="text"
                     value={draft.coverImage}
+                    disabled={!isPlatformOwner}
                     onChange={(e) =>
                       updateDraft({ coverImage: e.target.value })
                     }
-                    placeholder="https://... or upload cover image"
-                    className="flex-1 min-w-[200px] rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                    placeholder={
+                      isPlatformOwner
+                        ? "https://... or upload cover image"
+                        : "Managed by platform owner"
+                    }
+                    className="flex-1 min-w-[200px] rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-slate-900 disabled:bg-slate-50 disabled:text-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                   />
-                  <input
-                    ref={coverInputRef}
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp,image/gif"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      e.target.value = "";
-                      void handleStorageUpload(f, "cover");
-                    }}
-                  />
-                  <button
-                    type="button"
-                    disabled={uploadingField !== null}
-                    onClick={() => coverInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 transition-colors cursor-pointer"
-                  >
-                    {uploadingField === "cover" ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Upload className="h-3.5 w-3.5" />
-                    )}
-                    <span>
-                      {uploadingField === "cover" ? "Uploading..." : "Upload"}
-                    </span>
-                  </button>
-                  {draft.coverImage && (
-                    <button
-                      type="button"
-                      disabled={uploadingField !== null}
-                      onClick={() => void handleStorageDelete("cover")}
-                      className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-2 text-xs font-medium text-rose-600 hover:bg-rose-100 disabled:opacity-50 transition-colors cursor-pointer"
-                      title="Delete cover image"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                  {isPlatformOwner && (
+                    <>
+                      <input
+                        ref={coverInputRef}
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/gif"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = "";
+                          void handleStorageUpload(f, "cover");
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={uploadingField !== null}
+                        onClick={() => coverInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 transition-colors cursor-pointer"
+                      >
+                        {uploadingField === "cover" ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Upload className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {uploadingField === "cover"
+                            ? "Uploading..."
+                            : "Upload"}
+                        </span>
+                      </button>
+                      {draft.coverImage && (
+                        <button
+                          type="button"
+                          disabled={uploadingField !== null}
+                          onClick={() => void handleStorageDelete("cover")}
+                          className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-2 text-xs font-medium text-rose-600 hover:bg-rose-100 disabled:opacity-50 transition-colors cursor-pointer"
+                          title="Delete cover image"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>

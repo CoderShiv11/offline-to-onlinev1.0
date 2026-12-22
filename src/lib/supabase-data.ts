@@ -19,6 +19,7 @@ import {
   ThemeId,
 } from "@/types";
 import { THEME_PRESETS } from "./themes";
+import { sanitizeStorefrontConfig } from "./shop-categories";
 import { getSupabasePublicConfig } from "@/utils/supabase/config";
 import { createPublicClient } from "@/utils/supabase/server";
 
@@ -87,6 +88,7 @@ interface DbAppearanceRow {
   font_style: string;
   profile_shape: string;
   animation_style: string;
+  storefront_config?: unknown;
 }
 
 interface DbClickRow {
@@ -219,6 +221,7 @@ function mapAppearance(
     )
       ? row.animation_style
       : DEFAULT_THEME.animationStyle) as AnimationStyle,
+    storefrontConfig: sanitizeStorefrontConfig(row.storefront_config),
   };
 }
 

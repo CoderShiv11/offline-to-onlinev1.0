@@ -52,14 +52,16 @@ export default function ForgotPasswordPage() {
       );
 
       if (resetErr) {
-        setError(resetErr.message);
-      } else {
-        setSent(true);
+        // Log internally without exposing account existence or raw auth errors to the client
+        console.error("Password reset request failed:", resetErr.message);
       }
+      setSent(true);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not send reset email."
+      console.error(
+        "Password reset unexpected error:",
+        err instanceof Error ? err.message : "Unknown error"
       );
+      setSent(true);
     } finally {
       setLoading(false);
     }

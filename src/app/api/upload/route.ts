@@ -1,8 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
-import { AdminAuthError, requireProfileAccess } from "@/lib/auth-server";
+import { AdminAuthError, requirePlatformOwner } from "@/lib/auth-server";
+import {
+  MediaSlotExclude,
+  SHOP_MEDIA_BUCKET,
+  enqueuePendingMediaDeletion,
+  extractShopMediaPath,
+  isShopScopedStoragePath,
+  isStoragePathReferencedInDb,
+  removePendingMediaDeletion,
+} from "@/lib/storage-cleanup";
 
-const BUCKET = "shop-media";
 const MAX_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
 const ALLOWED_MIME_TYPES: Record<string, string> = {
   "image/jpeg": "jpg",
@@ -14,7 +22,7 @@ const ALLOWED_MIME_TYPES: Record<string, string> = {
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-type UploadKind = "avatar" | "cover" | "background";
+type UploadKind = "avatar" | "cover" | "background" | "gallery" | "promo";
 
 function matchesImageMagicBytes(bytes: Uint8Array, mimeType: string): boolean {
   if (bytes.length < 12) return false;
@@ -58,21 +66,6 @@ function matchesImageMagicBytes(bytes: Uint8Array, mimeType: string): boolean {
   return false;
 }
 
-function extractBucketObjectPath(publicUrl: string): string | null {
-  if (!publicUrl) return null;
-  const marker = `/storage/v1/object/public/${BUCKET}/`;
-  const idx = publicUrl.indexOf(marker);
-  if (idx === -1) return null;
-  const rawPath = publicUrl.slice(idx + marker.length).split("?")[0];
-  try {
-    const decoded = decodeURIComponent(rawPath);
-    if (decoded.includes("..") || decoded.includes("\\")) return null;
-    return decoded;
-  } catch {
-    return null;
-  }
-}
-
 export async function POST(request: NextRequest) {
   try {
     const formData = await request.formData();
@@ -88,14 +81,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { supabase } = await requireProfileAccess(profileId);
-
-    if (kind !== "avatar" && kind !== "cover" && kind !== "background") {
+    if (
+      kind !== "avatar" &&
+      kind !== "cover" &&
+      kind !== "background" &&
+      kind !== "gallery" &&
+      kind !== "promo"
+    ) {
       return NextResponse.json(
         { error: "Invalid upload kind." },
         { status: 400 }
       );
     }
+
+    // Only authenticated platform administrators may upload or replace shop images
+    const { supabase } = await requirePlatformOwner();
 
     if (!(file instanceof File)) {
       return NextResponse.json(
@@ -122,29 +122,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Look up current URL to clean up previous storage object on replacement
-    let previousUrl = "";
-    if (kind === "avatar" || kind === "cover") {
-      const { data: prof } = await supabase
-        .from("profiles")
-        .select("profile_image, cover_image")
-        .eq("id", profileId)
-        .maybeSingle();
-      previousUrl =
-        kind === "avatar" ? prof?.profile_image ?? "" : prof?.cover_image ?? "";
-    } else {
-      const { data: app } = await supabase
-        .from("appearance")
-        .select("background_image")
-        .eq("profile_id", profileId)
-        .maybeSingle();
-      previousUrl = app?.background_image ?? "";
-    }
-
-    const filePath = `profiles/${profileId}/${kind}-${Date.now()}-${Math.random()
-      .toString(36)
-      .slice(2, 7)}.${ext}`;
-
     const arrayBuffer = await file.arrayBuffer();
     const headerBytes = new Uint8Array(arrayBuffer.slice(0, 16));
     if (!matchesImageMagicBytes(headerBytes, file.type)) {
@@ -157,8 +134,35 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Look up current URL & username before upload so old image is preserved on failure
+    let previousUrl = "";
+    let username = "";
+    const { data: prof } = await supabase
+      .from("profiles")
+      .select("username, profile_image, cover_image")
+      .eq("id", profileId)
+      .maybeSingle();
+
+    username = prof?.username ?? "";
+    if (kind === "avatar" || kind === "cover") {
+      previousUrl =
+        kind === "avatar" ? prof?.profile_image ?? "" : prof?.cover_image ?? "";
+    } else if (kind === "background") {
+      const { data: app } = await supabase
+        .from("appearance")
+        .select("background_image")
+        .eq("profile_id", profileId)
+        .maybeSingle();
+      previousUrl = app?.background_image ?? "";
+    }
+
+    const filePath = `profiles/${profileId}/${kind}-${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2, 7)}.${ext}`;
+
+    // Step 1 & 2: Upload new image and verify upload succeeded
     const { error: uploadError } = await supabase.storage
-      .from(BUCKET)
+      .from(SHOP_MEDIA_BUCKET)
       .upload(filePath, arrayBuffer, {
         contentType: file.type,
         cacheControl: "3600",
@@ -174,16 +178,16 @@ export async function POST(request: NextRequest) {
 
     const {
       data: { publicUrl },
-    } = supabase.storage.from(BUCKET).getPublicUrl(filePath);
+    } = supabase.storage.from(SHOP_MEDIA_BUCKET).getPublicUrl(filePath);
 
-    // Persist new URL in database
+    // Step 3: Update database reference (roll back newly uploaded object if DB fails)
     if (kind === "avatar") {
       const { error: dbErr } = await supabase
         .from("profiles")
         .update({ profile_image: publicUrl })
         .eq("id", profileId);
       if (dbErr) {
-        await supabase.storage.from(BUCKET).remove([filePath]);
+        await supabase.storage.from(SHOP_MEDIA_BUCKET).remove([filePath]);
         return NextResponse.json({ error: dbErr.message }, { status: 500 });
       }
     } else if (kind === "cover") {
@@ -192,10 +196,10 @@ export async function POST(request: NextRequest) {
         .update({ cover_image: publicUrl, show_cover_image: true })
         .eq("id", profileId);
       if (dbErr) {
-        await supabase.storage.from(BUCKET).remove([filePath]);
+        await supabase.storage.from(SHOP_MEDIA_BUCKET).remove([filePath]);
         return NextResponse.json({ error: dbErr.message }, { status: 500 });
       }
-    } else {
+    } else if (kind === "background") {
       const { error: dbErr } = await supabase
         .from("appearance")
         .update({
@@ -204,25 +208,57 @@ export async function POST(request: NextRequest) {
         })
         .eq("profile_id", profileId);
       if (dbErr) {
-        await supabase.storage.from(BUCKET).remove([filePath]);
+        await supabase.storage.from(SHOP_MEDIA_BUCKET).remove([filePath]);
         return NextResponse.json({ error: dbErr.message }, { status: 500 });
       }
     }
 
-    // Best-effort cleanup of replaced file in shop-media bucket (scoped to this shop's prefix)
-    const oldPath = extractBucketObjectPath(previousUrl);
+    // Step 4: Delete old Storage file ONLY if it belongs to this shop and is no longer referenced
+    const oldPath = extractShopMediaPath(previousUrl);
+    let oldCleanupStatus: "none" | "deleted" | "referenced" | "queued" = "none";
+
     if (
       oldPath &&
       oldPath !== filePath &&
-      oldPath.startsWith(`profiles/${profileId}/`)
+      isShopScopedStoragePath(oldPath, profileId)
     ) {
-      await supabase.storage.from(BUCKET).remove([oldPath]);
+      const refCheck = await isStoragePathReferencedInDb(
+        supabase,
+        profileId,
+        oldPath
+      );
+
+      if (refCheck.referenced) {
+        oldCleanupStatus = "referenced";
+      } else {
+        const { error: removeOldErr } = await supabase.storage
+          .from(SHOP_MEDIA_BUCKET)
+          .remove([oldPath]);
+
+        if (removeOldErr) {
+          oldCleanupStatus = "queued";
+          await enqueuePendingMediaDeletion(supabase, {
+            profileId,
+            storagePath: oldPath,
+            reason: "replace_old_cleanup_failed",
+            lastError: removeOldErr.message,
+          });
+        } else {
+          oldCleanupStatus = "deleted";
+          await removePendingMediaDeletion(supabase, oldPath);
+        }
+      }
     }
 
     revalidatePath("/");
+    if (username) revalidatePath(`/${username}`);
     revalidatePath("/admin");
 
-    return NextResponse.json({ url: publicUrl, path: filePath });
+    return NextResponse.json({
+      url: publicUrl,
+      path: filePath,
+      oldCleanupStatus,
+    });
   } catch (err) {
     if (err instanceof AdminAuthError) {
       return NextResponse.json(
@@ -243,6 +279,7 @@ export async function DELETE(request: NextRequest) {
       profileId?: string;
       kind?: UploadKind;
       currentUrl?: string;
+      excludeSlot?: MediaSlotExclude;
     };
 
     const profileId = String(body.profileId ?? "");
@@ -256,34 +293,85 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
-    const { supabase } = await requireProfileAccess(profileId);
-
-    if (kind !== "avatar" && kind !== "cover" && kind !== "background") {
+    if (
+      kind !== "avatar" &&
+      kind !== "cover" &&
+      kind !== "background" &&
+      kind !== "gallery" &&
+      kind !== "promo"
+    ) {
       return NextResponse.json(
         { error: "Invalid image kind." },
         { status: 400 }
       );
     }
 
-    const storagePath = extractBucketObjectPath(currentUrl);
+    // Only authenticated platform administrators may delete images
+    const { supabase } = await requirePlatformOwner();
+
+    const storagePath = extractShopMediaPath(currentUrl);
+    if (storagePath && !isShopScopedStoragePath(storagePath, profileId)) {
+      return NextResponse.json(
+        { error: "Forbidden: Image path does not belong to this shop." },
+        { status: 403 }
+      );
+    }
+
+    const excludeSlot: MediaSlotExclude | undefined =
+      body.excludeSlot ??
+      (kind === "avatar" || kind === "cover" || kind === "background"
+        ? { kind }
+        : kind === "promo"
+        ? { kind: "promo" }
+        : undefined);
+
+    let storagePreserved = false;
+
     if (storagePath) {
-      if (!storagePath.startsWith(`profiles/${profileId}/`)) {
+      // Check whether the image is still referenced elsewhere before deleting from Storage
+      const refCheck = await isStoragePathReferencedInDb(
+        supabase,
+        profileId,
+        storagePath,
+        excludeSlot
+      );
+
+      if (refCheck.error) {
         return NextResponse.json(
-          { error: "Forbidden: Image path does not belong to this shop." },
-          { status: 403 }
-        );
-      }
-      const { error: removeErr } = await supabase.storage
-        .from(BUCKET)
-        .remove([storagePath]);
-      if (removeErr) {
-        return NextResponse.json(
-          { error: `Failed to delete image: ${removeErr.message}` },
+          { error: `Reference check failed: ${refCheck.error}` },
           { status: 500 }
         );
       }
+
+      if (refCheck.referenced) {
+        storagePreserved = true;
+      } else {
+        // Delete actual file from Supabase Storage BEFORE clearing DB metadata
+        const { error: removeErr } = await supabase.storage
+          .from(SHOP_MEDIA_BUCKET)
+          .remove([storagePath]);
+
+        if (removeErr) {
+          await enqueuePendingMediaDeletion(supabase, {
+            profileId,
+            storagePath,
+            reason: "delete_failed",
+            lastError: removeErr.message,
+          });
+          return NextResponse.json(
+            {
+              error: `Storage deletion failed (queued for retry): ${removeErr.message}`,
+              queuedForRetry: true,
+            },
+            { status: 500 }
+          );
+        }
+
+        await removePendingMediaDeletion(supabase, storagePath);
+      }
     }
 
+    // Clear DB metadata only AFTER successful Storage deletion (or when preserved for another reference)
     if (kind === "avatar") {
       const { error: dbErr } = await supabase
         .from("profiles")
@@ -295,12 +383,12 @@ export async function DELETE(request: NextRequest) {
     } else if (kind === "cover") {
       const { error: dbErr } = await supabase
         .from("profiles")
-        .update({ cover_image: "" })
+        .update({ cover_image: "", show_cover_image: false })
         .eq("id", profileId);
       if (dbErr) {
         return NextResponse.json({ error: dbErr.message }, { status: 500 });
       }
-    } else {
+    } else if (kind === "background") {
       const { error: dbErr } = await supabase
         .from("appearance")
         .update({ background_image: "" })
@@ -310,10 +398,17 @@ export async function DELETE(request: NextRequest) {
       }
     }
 
+    const { data: prof } = await supabase
+      .from("profiles")
+      .select("username")
+      .eq("id", profileId)
+      .maybeSingle();
+
     revalidatePath("/");
+    if (prof?.username) revalidatePath(`/${prof.username}`);
     revalidatePath("/admin");
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, storagePreserved });
   } catch (err) {
     if (err instanceof AdminAuthError) {
       return NextResponse.json(
