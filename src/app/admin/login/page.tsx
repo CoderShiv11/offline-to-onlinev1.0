@@ -58,8 +58,11 @@ function formatAuthErrorMessage(message: string, code?: string): {
 function LoginFormContent() {
   const searchParams = useSearchParams();
 
+  const [authMethod, setAuthMethod] = useState<"password" | "otp">("password");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [otpCode, setOtpCode] = useState("");
+  const [otpSent, setOtpSent] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [resending, setResending] = useState(false);
@@ -130,6 +133,114 @@ function LoginFormContent() {
     }
   };
 
+  const checkAuthRateLimit = async (
+    action: "login_password" | "login_otp_send" | "login_otp_verify",
+    subject: string
+  ): Promise<boolean> => {
+    try {
+      const res = await fetch("/api/auth/rate-limit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, subject }),
+      });
+      if (res.status === 429) {
+        const payload = (await res.json()) as { error?: string };
+        setError(
+          payload.error ||
+            "Too many authentication attempts. Please wait before trying again."
+        );
+        return false;
+      }
+      return true;
+    } catch {
+      return true;
+    }
+  };
+
+  const verifyAdminRoleAndProceed = async (
+    supabase: ReturnType<typeof createClient>,
+    user: { id: string; email_confirmed_at?: string | null },
+    normalizedEmail: string
+  ): Promise<boolean> => {
+    let { data: adminRow, error: adminErr } = await supabase
+      .from("admin_users")
+      .select("user_id, role")
+      .eq("user_id", user.id)
+      .maybeSingle();
+
+    if (!adminErr && !adminRow && user.email_confirmed_at) {
+      const { data: claimed, error: claimErr } = await supabase.rpc(
+        "claim_shop_admin_access"
+      );
+      if (!claimErr && claimed) {
+        const retry = await supabase
+          .from("admin_users")
+          .select("user_id, role")
+          .eq("user_id", user.id)
+          .maybeSingle();
+        adminRow = retry.data;
+        adminErr = retry.error;
+      }
+    }
+
+    if (adminErr) {
+      await supabase.auth.signOut();
+      setError(
+        `Signed in to Supabase Auth, but admin authorization check failed (${adminErr.message}). Verify database migrations and RLS policies are applied.`
+      );
+      return false;
+    }
+
+    if (
+      !adminRow ||
+      (adminRow.role !== "platform_owner" && adminRow.role !== "shop_admin")
+    ) {
+      await supabase.auth.signOut();
+      setError(
+        `Authorization denied: "${normalizedEmail}" authenticated successfully, but lacks Platform Owner or Shop Admin privileges on ${PLATFORM_BRANDING.name}.`
+      );
+      return false;
+    }
+
+    window.location.assign("/admin");
+    return true;
+  };
+
+  const handleSendOtp = async () => {
+    setError("");
+    setNotice("");
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail) {
+      setError("Please enter your administrator email address.");
+      return;
+    }
+    if (!(await checkAuthRateLimit("login_otp_send", normalizedEmail))) {
+      return;
+    }
+    setLoading(true);
+    try {
+      const supabase = createClient();
+      const { error: otpErr } = await supabase.auth.signInWithOtp({
+        email: normalizedEmail,
+        options: {
+          shouldCreateUser: false,
+        },
+      });
+      if (otpErr) {
+        setError(`Could not send OTP: ${otpErr.message}`);
+      } else {
+        setOtpSent(true);
+        setNotice(
+          `A 6-digit one-time login code has been sent to ${normalizedEmail}.`
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to send OTP.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
@@ -144,8 +255,52 @@ function LoginFormContent() {
     }
 
     const normalizedEmail = email.trim().toLowerCase();
+
+    if (authMethod === "otp") {
+      if (!otpSent) {
+        await handleSendOtp();
+        return;
+      }
+      const token = otpCode.trim();
+      if (!normalizedEmail || token.length < 6) {
+        setError("Enter your email and the 6-digit OTP code.");
+        return;
+      }
+      if (!(await checkAuthRateLimit("login_otp_verify", normalizedEmail))) {
+        return;
+      }
+      setLoading(true);
+      try {
+        const supabase = createClient();
+        const { data, error: verifyErr } = await supabase.auth.verifyOtp({
+          email: normalizedEmail,
+          token,
+          type: "email",
+        });
+        if (verifyErr || !data.user || !data.session) {
+          setError(verifyErr?.message || "Invalid or expired OTP code.");
+          setLoading(false);
+          return;
+        }
+        const ok = await verifyAdminRoleAndProceed(
+          supabase,
+          data.user,
+          normalizedEmail
+        );
+        if (!ok) setLoading(false);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "OTP verification failed.");
+        setLoading(false);
+      }
+      return;
+    }
+
     if (!normalizedEmail || !password) {
       setError("Please enter both your administrator email and password.");
+      return;
+    }
+
+    if (!(await checkAuthRateLimit("login_password", normalizedEmail))) {
       return;
     }
 
@@ -169,51 +324,12 @@ function LoginFormContent() {
         return;
       }
 
-      // Separate authentication success from Platform Owner / Shop Admin authorization
-      let { data: adminRow, error: adminErr } = await supabase
-        .from("admin_users")
-        .select("user_id, role")
-        .eq("user_id", data.user.id)
-        .maybeSingle();
-
-      if (!adminErr && !adminRow && data.user.email_confirmed_at) {
-        const { data: claimed, error: claimErr } = await supabase.rpc(
-          "claim_shop_admin_access"
-        );
-        if (!claimErr && claimed) {
-          const retry = await supabase
-            .from("admin_users")
-            .select("user_id, role")
-            .eq("user_id", data.user.id)
-            .maybeSingle();
-          adminRow = retry.data;
-          adminErr = retry.error;
-        }
-      }
-
-      if (adminErr) {
-        await supabase.auth.signOut();
-        setError(
-          `Signed in to Supabase Auth, but admin authorization check failed (${adminErr.message}). Verify database migrations and RLS policies are applied.`
-        );
-        setLoading(false);
-        return;
-      }
-
-      if (
-        !adminRow ||
-        (adminRow.role !== "platform_owner" && adminRow.role !== "shop_admin")
-      ) {
-        await supabase.auth.signOut();
-        setError(
-          `Authorization denied: "${normalizedEmail}" authenticated successfully, but lacks Platform Owner or Shop Admin privileges on ${PLATFORM_BRANDING.name}.`
-        );
-        setLoading(false);
-        return;
-      }
-
-      // Full navigation guarantees SSR middleware and /admin read fresh auth cookies
-      window.location.assign("/admin");
+      const ok = await verifyAdminRoleAndProceed(
+        supabase,
+        data.user,
+        normalizedEmail
+      );
+      if (!ok) setLoading(false);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Unable to sign in right now."
@@ -294,7 +410,40 @@ function LoginFormContent() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+          <div className="mt-5 grid grid-cols-2 rounded-xl border border-slate-800 bg-slate-950/60 p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMethod("password");
+                setError("");
+                setNotice("");
+              }}
+              className={`rounded-lg py-2 text-xs font-semibold transition-all cursor-pointer ${
+                authMethod === "password"
+                  ? "bg-indigo-600 text-white shadow-sm"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              Password + TOTP
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMethod("otp");
+                setError("");
+                setNotice("");
+              }}
+              className={`rounded-lg py-2 text-xs font-semibold transition-all cursor-pointer ${
+                authMethod === "otp"
+                  ? "bg-indigo-600 text-white shadow-sm"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              Email OTP + TOTP
+            </button>
+          </div>
+
+          <form onSubmit={handleSubmit} className="mt-5 space-y-4">
             <div>
               <label
                 htmlFor="admin-email"
@@ -319,49 +468,86 @@ function LoginFormContent() {
               </div>
             </div>
 
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label
-                  htmlFor="admin-password"
-                  className="block text-sm font-medium text-slate-200"
-                >
-                  Password
-                </label>
-                <Link
-                  href="/admin/forgot-password"
-                  className="text-xs font-medium text-indigo-400 hover:text-indigo-300 transition-colors"
-                >
-                  Forgot password?
-                </Link>
-              </div>
-              <div className="relative">
-                <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-slate-400">
-                  <Lock className="h-4 w-4" />
+            {authMethod === "password" ? (
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label
+                    htmlFor="admin-password"
+                    className="block text-sm font-medium text-slate-200"
+                  >
+                    Password
+                  </label>
+                  <Link
+                    href="/admin/forgot-password"
+                    className="text-xs font-medium text-indigo-400 hover:text-indigo-300 transition-colors"
+                  >
+                    Forgot password?
+                  </Link>
                 </div>
-                <input
-                  id="admin-password"
-                  type={showPassword ? "text" : "password"}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter your password"
-                  autoComplete="current-password"
-                  required
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950/70 py-3 pl-10 pr-11 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 transition-all"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  className="absolute inset-y-0 right-0 flex items-center pr-3.5 text-slate-400 hover:text-slate-200 transition-colors"
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                >
-                  {showPassword ? (
-                    <EyeOff className="h-4 w-4" />
-                  ) : (
-                    <Eye className="h-4 w-4" />
-                  )}
-                </button>
+                <div className="relative">
+                  <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-slate-400">
+                    <Lock className="h-4 w-4" />
+                  </div>
+                  <input
+                    id="admin-password"
+                    type={showPassword ? "text" : "password"}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter your password"
+                    autoComplete="current-password"
+                    required
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950/70 py-3 pl-10 pr-11 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 transition-all"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    className="absolute inset-y-0 right-0 flex items-center pr-3.5 text-slate-400 hover:text-slate-200 transition-colors"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                  >
+                    {showPassword ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
               </div>
-            </div>
+            ) : (
+              otpSent && (
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label
+                      htmlFor="admin-otp"
+                      className="block text-sm font-medium text-slate-200"
+                    >
+                      6-Digit Email OTP
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => void handleSendOtp()}
+                      disabled={loading}
+                      className="text-xs font-medium text-indigo-400 hover:text-indigo-300 cursor-pointer"
+                    >
+                      Resend OTP
+                    </button>
+                  </div>
+                  <input
+                    id="admin-otp"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={8}
+                    value={otpCode}
+                    onChange={(e) =>
+                      setOtpCode(e.target.value.replace(/\D/g, ""))
+                    }
+                    placeholder="123456"
+                    autoComplete="one-time-code"
+                    required
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950/70 py-3 px-4 text-center text-lg tracking-[0.35em] font-mono text-white placeholder-slate-600 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 transition-all"
+                  />
+                </div>
+              )
+            )}
 
             <button
               type="submit"
@@ -369,7 +555,15 @@ function LoginFormContent() {
               className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-600/25 hover:bg-indigo-500 disabled:opacity-60 transition-all cursor-pointer"
             >
               {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-              <span>{loading ? "Signing In..." : "Sign In"}</span>
+              <span>
+                {loading
+                  ? "Please wait..."
+                  : authMethod === "otp"
+                  ? otpSent
+                    ? "Verify Email OTP"
+                    : "Send Email OTP"
+                  : "Sign In"}
+              </span>
             </button>
           </form>
 

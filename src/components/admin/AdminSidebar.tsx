@@ -6,6 +6,7 @@ import {
   Building2,
   ExternalLink,
   Eye,
+  History,
   Image as ImageIcon,
   LayoutDashboard,
   Link2,
@@ -49,6 +50,7 @@ const NAV_ITEMS: {
   { id: "appearance", label: "Theme Studio", icon: Palette },
   { id: "preview", label: "Live View", icon: Eye },
   { id: "settings", label: "Settings", icon: Settings },
+  { id: "audit", label: "Audit & Rollback", icon: History },
 ];
 
 export function AdminSidebar({
@@ -174,11 +176,12 @@ export function AdminSidebar({
           Shop Management
         </p>
         {NAV_ITEMS.filter(
-          (item) => item.id !== "storefront" || isPlatformOwner
+          (item) =>
+            (item.id !== "storefront" && item.id !== "audit") || isPlatformOwner
         ).map((item) => {
           const Icon = item.icon;
           const isActive = activeTab === item.id;
-          const disabled = !activeShop;
+          const disabled = !activeShop && item.id !== "audit";
           return (
             <button
               key={item.id}

@@ -122,17 +122,6 @@ export const THEME_PRESETS: ThemePreset[] = [
   },
 ];
 
-export const GRADIENT_PRESETS = [
-  {
-    label: "None",
-    value: "",
-  },
-  {
-    label: "Soft Neutral",
-    value: "linear-gradient(180deg, #F9FAFB 0%, #F3F4F6 100%)",
-  },
-];
-
 export function getButtonRadiusClass(radius: ButtonRadius): string {
   switch (radius) {
     case "none":

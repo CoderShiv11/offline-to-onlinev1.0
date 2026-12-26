@@ -152,11 +152,37 @@ export async function updateSession(request: NextRequest) {
       url.searchParams.set("error", "unauthorized");
       return redirectWithSessionCookies(url, supabaseResponse);
     }
+
+    const { data: aalData } =
+      await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+    const requireTotp = process.env.REQUIRE_ADMIN_TOTP !== "false";
+    const needsMfa =
+      aalData?.currentLevel !== "aal2" &&
+      (requireTotp || aalData?.nextLevel === "aal2");
+
+    if (pathname !== "/admin/mfa" && needsMfa) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/admin/mfa";
+      return redirectWithSessionCookies(url, supabaseResponse);
+    }
+
+    if (pathname === "/admin/mfa" && !needsMfa) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/admin";
+      return redirectWithSessionCookies(url, supabaseResponse);
+    }
   }
 
   if (pathname === "/admin/login" && user && isAuthorizedAdmin) {
+    const { data: aalData } =
+      await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+    const requireTotp = process.env.REQUIRE_ADMIN_TOTP !== "false";
+    const needsMfa =
+      aalData?.currentLevel !== "aal2" &&
+      (requireTotp || aalData?.nextLevel === "aal2");
+
     const url = request.nextUrl.clone();
-    url.pathname = "/admin";
+    url.pathname = needsMfa ? "/admin/mfa" : "/admin";
     return redirectWithSessionCookies(url, supabaseResponse);
   }
 

@@ -215,4 +215,5 @@ export type AdminTab =
   | "storefront"
   | "appearance"
   | "preview"
-  | "settings";
+  | "settings"
+  | "audit";

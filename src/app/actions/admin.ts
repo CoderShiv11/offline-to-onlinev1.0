@@ -12,6 +12,7 @@ import { RESERVED_SHOP_SLUGS, sanitizeShopSlug } from "@/lib/branding";
 import { THEME_PRESETS } from "@/lib/themes";
 import { sanitizeStorefrontConfig } from "@/lib/shop-categories";
 import { isSafeImageSource, validateLinkUrl } from "@/lib/url";
+import { logAdminAction, type AdminAuditLogRow } from "@/lib/audit-log";
 import { createServiceRoleClient } from "@/utils/supabase/server";
 import {
   AnalyticsData,
@@ -323,7 +324,13 @@ export async function toggleShopPublishedAction(
       return { ok: false, error: "Invalid shop identifier." };
     }
 
-    const { supabase } = await requirePlatformOwner();
+    const { supabase, user, adminEmail, role } = await requirePlatformOwner();
+
+    const { data: beforeRow } = await supabase
+      .from("profiles")
+      .select("is_published, username")
+      .eq("id", profileId)
+      .maybeSingle();
 
     const { data, error } = await supabase
       .from("profiles")
@@ -338,6 +345,19 @@ export async function toggleShopPublishedAction(
         error: error?.message ?? "Could not update shop status.",
       };
     }
+
+    await logAdminAction({
+      supabase,
+      actorUserId: user.id,
+      actorEmail: adminEmail,
+      actorRole: role,
+      action: isPublished ? "publish_shop" : "unpublish_shop",
+      resourceType: "profile",
+      resourceId: profileId,
+      profileId,
+      beforeState: beforeRow ? { is_published: beforeRow.is_published } : null,
+      afterState: { is_published: data.is_published },
+    });
 
     revalidatePath("/");
     if (data.username) {
@@ -362,11 +382,11 @@ export async function deleteShopAction(
       return { ok: false, error: "Invalid shop identifier." };
     }
 
-    const { supabase } = await requirePlatformOwner();
+    const { supabase, user, adminEmail, role } = await requirePlatformOwner();
 
     const { data: target } = await supabase
       .from("profiles")
-      .select("username")
+      .select("*")
       .eq("id", profileId)
       .maybeSingle();
 
@@ -378,6 +398,19 @@ export async function deleteShopAction(
     if (error) {
       return { ok: false, error: error.message };
     }
+
+    await logAdminAction({
+      supabase,
+      actorUserId: user.id,
+      actorEmail: adminEmail,
+      actorRole: role,
+      action: "delete_shop",
+      resourceType: "profile",
+      resourceId: profileId,
+      profileId,
+      beforeState: target ? (target as Record<string, unknown>) : null,
+      afterState: null,
+    });
 
     revalidatePath("/");
     if (target?.username) {
@@ -476,7 +509,14 @@ export async function updateProfileAction(
       return { ok: false, error: "Invalid profile identifier." };
     }
 
-    const { supabase, isPlatformOwner } = await requireProfileAccess(profileId);
+    const { supabase, user, adminEmail, role, isPlatformOwner } =
+      await requireProfileAccess(profileId);
+
+    const { data: beforeProfile } = await supabase
+      .from("profiles")
+      .select("*")
+      .eq("id", profileId)
+      .maybeSingle();
 
     const updatePayload: Record<string, unknown> = {};
 
@@ -580,6 +620,21 @@ export async function updateProfileAction(
     revalidatePath("/");
     revalidatePath(`/${data.username}`);
     revalidatePath("/admin");
+
+    await logAdminAction({
+      supabase,
+      actorUserId: user.id,
+      actorEmail: adminEmail,
+      actorRole: role,
+      action: "update_profile",
+      resourceType: "profile",
+      resourceId: profileId,
+      profileId,
+      beforeState: beforeProfile
+        ? (beforeProfile as Record<string, unknown>)
+        : null,
+      afterState: data as Record<string, unknown>,
+    });
 
     return {
       ok: true,
@@ -842,7 +897,8 @@ export async function toggleLinkAction(
       return { ok: false, error: "Invalid identifier." };
     }
 
-    const { supabase } = await requireProfileAccess(profileId);
+    const { supabase, user, adminEmail, role } =
+      await requireProfileAccess(profileId);
     const { error } = await supabase
       .from("links")
       .update({ is_active: Boolean(isActive) })
@@ -862,6 +918,19 @@ export async function toggleLinkAction(
     revalidatePath("/");
     if (prof?.username) revalidatePath(`/${prof.username}`);
     revalidatePath("/admin");
+
+    await logAdminAction({
+      supabase,
+      actorUserId: user.id,
+      actorEmail: adminEmail,
+      actorRole: role,
+      action: isActive ? "enable_link" : "disable_link",
+      resourceType: "link",
+      resourceId: linkId,
+      profileId,
+      afterState: { is_active: Boolean(isActive) },
+    });
+
     return { ok: true };
   } catch (err) {
     return handleAuthOrError(err);
@@ -877,7 +946,8 @@ export async function deleteLinkAction(
       return { ok: false, error: "Invalid identifier." };
     }
 
-    const { supabase } = await requireProfileAccess(profileId);
+    const { supabase, user, adminEmail, role } =
+      await requireProfileAccess(profileId);
     const { error } = await supabase
       .from("links")
       .delete()
@@ -897,6 +967,18 @@ export async function deleteLinkAction(
     revalidatePath("/");
     if (prof?.username) revalidatePath(`/${prof.username}`);
     revalidatePath("/admin");
+
+    await logAdminAction({
+      supabase,
+      actorUserId: user.id,
+      actorEmail: adminEmail,
+      actorRole: role,
+      action: "delete_link",
+      resourceType: "link",
+      resourceId: linkId,
+      profileId,
+    });
+
     return { ok: true };
   } catch (err) {
     return handleAuthOrError(err);
@@ -915,7 +997,8 @@ export async function reorderLinksAction(
       return { ok: false, error: "Invalid link ID in reorder list." };
     }
 
-    const { supabase } = await requireProfileAccess(profileId);
+    const { supabase, user, adminEmail, role } =
+      await requireProfileAccess(profileId);
 
     const updates = orderedIds.map((id, idx) =>
       supabase
@@ -940,6 +1023,18 @@ export async function reorderLinksAction(
     revalidatePath("/");
     if (prof?.username) revalidatePath(`/${prof.username}`);
     revalidatePath("/admin");
+
+    await logAdminAction({
+      supabase,
+      actorUserId: user.id,
+      actorEmail: adminEmail,
+      actorRole: role,
+      action: "reorder_links",
+      resourceType: "link",
+      profileId,
+      afterState: { orderedIds },
+    });
+
     return { ok: true };
   } catch (err) {
     return handleAuthOrError(err);
@@ -955,7 +1050,14 @@ export async function updateAppearanceAction(
       return { ok: false, error: "Invalid profile identifier." };
     }
 
-    const { supabase, isPlatformOwner } = await requireProfileAccess(profileId);
+    const { supabase, user, adminEmail, role, isPlatformOwner } =
+      await requireProfileAccess(profileId);
+
+    const { data: beforeAppearance } = await supabase
+      .from("appearance")
+      .select("*")
+      .eq("profile_id", profileId)
+      .maybeSingle();
 
     let safeBackgroundImage = settings.backgroundImage;
     if (isPlatformOwner) {
@@ -996,9 +1098,10 @@ export async function updateAppearanceAction(
       {
         profile_id: profileId,
         theme: settings.themeId,
-        background_type: settings.backgroundType,
+        background_type:
+          settings.backgroundType === "image" ? "image" : "solid",
         background_color: settings.backgroundColor,
-        background_gradient: settings.backgroundGradient,
+        background_gradient: "",
         background_image: safeBackgroundImage,
         background_overlay_opacity: Math.min(
           0.95,
@@ -1034,6 +1137,28 @@ export async function updateAppearanceAction(
     revalidatePath("/");
     if (prof?.username) revalidatePath(`/${prof.username}`);
     revalidatePath("/admin");
+
+    await logAdminAction({
+      supabase,
+      actorUserId: user.id,
+      actorEmail: adminEmail,
+      actorRole: role,
+      action: "update_appearance",
+      resourceType: "appearance",
+      resourceId: profileId,
+      profileId,
+      beforeState: beforeAppearance
+        ? (beforeAppearance as Record<string, unknown>)
+        : null,
+      afterState: {
+        theme: settings.themeId,
+        background_type: settings.backgroundType,
+        background_color: settings.backgroundColor,
+        button_radius: settings.buttonRadius,
+        font_style: settings.fontStyle,
+      },
+    });
+
     return { ok: true };
   } catch (err) {
     return handleAuthOrError(err);
@@ -1200,10 +1325,210 @@ export async function resetAnalyticsAction(
 }
 
 export async function logoutAction() {
-  const { supabase } = await requireAdminUser().catch(async () => {
-    const { createClient } = await import("@/utils/supabase/server");
-    return { supabase: await createClient() };
-  });
+  const { supabase, user, adminEmail, role } = await requireAdminUser().catch(
+    async () => {
+      const { createClient } = await import("@/utils/supabase/server");
+      return {
+        supabase: await createClient(),
+        user: null,
+        adminEmail: "",
+        role: "",
+      };
+    }
+  );
+  if (user) {
+    await logAdminAction({
+      supabase,
+      actorUserId: user.id,
+      actorEmail: adminEmail,
+      actorRole: role,
+      action: "admin_logout",
+      resourceType: "auth",
+      resourceId: user.id,
+    });
+  }
   await supabase.auth.signOut();
   redirect("/admin/login");
+}
+
+export async function getAuditLogsAction(
+  limit = 50
+): Promise<ActionResult<AdminAuditLogRow[]>> {
+  try {
+    const { supabase } = await requirePlatformOwner();
+    const safeLimit = Math.min(200, Math.max(1, Math.floor(limit)));
+
+    const { data, error } = await supabase
+      .from("admin_audit_logs")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(safeLimit);
+
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+
+    return {
+      ok: true,
+      data: (data ?? []).map((row) => ({
+        id: String(row.id),
+        actorUserId: row.actor_user_id ? String(row.actor_user_id) : null,
+        actorEmail: String(row.actor_email ?? ""),
+        actorRole: String(row.actor_role ?? ""),
+        action: String(row.action ?? ""),
+        resourceType: String(row.resource_type ?? ""),
+        resourceId: row.resource_id ? String(row.resource_id) : null,
+        profileId: row.profile_id ? String(row.profile_id) : null,
+        ipAddress: String(row.ip_address ?? ""),
+        userAgent: String(row.user_agent ?? ""),
+        beforeState:
+          (row.before_state as Record<string, unknown> | null) ?? null,
+        afterState:
+          (row.after_state as Record<string, unknown> | null) ?? null,
+        metadata: (row.metadata as Record<string, unknown>) ?? {},
+        createdAt: String(row.created_at),
+      })),
+    };
+  } catch (err) {
+    return handleAuthOrError(err);
+  }
+}
+
+export async function rollbackAuditAction(
+  auditLogId: string
+): Promise<ActionResult> {
+  try {
+    if (!UUID_REGEX.test(auditLogId)) {
+      return { ok: false, error: "Invalid audit log identifier." };
+    }
+
+    const { supabase, user, adminEmail, role } = await requirePlatformOwner();
+
+    const { data: logRow, error: fetchErr } = await supabase
+      .from("admin_audit_logs")
+      .select("*")
+      .eq("id", auditLogId)
+      .maybeSingle();
+
+    if (fetchErr || !logRow) {
+      return {
+        ok: false,
+        error: fetchErr?.message ?? "Audit log entry not found.",
+      };
+    }
+
+    const beforeState = logRow.before_state as Record<string, unknown> | null;
+    if (!beforeState) {
+      return {
+        ok: false,
+        error:
+          "This action has no before-state snapshot available for rollback.",
+      };
+    }
+
+    if (
+      logRow.resource_type === "profile" &&
+      logRow.action !== "delete_shop" &&
+      logRow.resource_id
+    ) {
+      const allowedFields = [
+        "shop_name",
+        "username",
+        "tagline",
+        "description",
+        "address",
+        "profile_image",
+        "cover_image",
+        "show_cover_image",
+        "phone",
+        "whatsapp_number",
+        "email",
+        "instagram_username",
+        "business_hours",
+        "category",
+        "verified_badge",
+        "is_published",
+      ];
+      const restorePayload: Record<string, unknown> = {};
+      for (const key of allowedFields) {
+        if (key in beforeState) {
+          restorePayload[key] = beforeState[key];
+        }
+      }
+      const { error: updErr } = await supabase
+        .from("profiles")
+        .update(restorePayload)
+        .eq("id", logRow.resource_id);
+      if (updErr) {
+        return { ok: false, error: updErr.message };
+      }
+    } else if (
+      logRow.resource_type === "appearance" &&
+      logRow.profile_id
+    ) {
+      const allowedFields = [
+        "theme",
+        "background_type",
+        "background_color",
+        "background_gradient",
+        "background_image",
+        "background_overlay_opacity",
+        "button_color",
+        "button_text_color",
+        "button_border_color",
+        "text_color",
+        "muted_text_color",
+        "accent_color",
+        "card_bg_color",
+        "button_style",
+        "button_radius",
+        "button_shadow",
+        "font_style",
+        "profile_shape",
+        "animation_style",
+        "storefront_config",
+      ];
+      const restorePayload: Record<string, unknown> = {};
+      for (const key of allowedFields) {
+        if (key in beforeState) {
+          restorePayload[key] = beforeState[key];
+        }
+      }
+      const { error: updErr } = await supabase
+        .from("appearance")
+        .update(restorePayload)
+        .eq("profile_id", logRow.profile_id);
+      if (updErr) {
+        return { ok: false, error: updErr.message };
+      }
+    } else {
+      return {
+        ok: false,
+        error: `Rollback is not supported for resource type "${logRow.resource_type}" (${logRow.action}).`,
+      };
+    }
+
+    await logAdminAction({
+      supabase,
+      actorUserId: user.id,
+      actorEmail: adminEmail,
+      actorRole: role,
+      action: "rollback_config",
+      resourceType: "rollback",
+      resourceId: auditLogId,
+      profileId: logRow.profile_id ? String(logRow.profile_id) : null,
+      beforeState: logRow.after_state as Record<string, unknown> | null,
+      afterState: beforeState,
+      metadata: {
+        rolledBackAction: logRow.action,
+        rolledBackResourceType: logRow.resource_type,
+      },
+    });
+
+    revalidatePath("/");
+    revalidatePath("/admin");
+    return { ok: true, notice: "Configuration rolled back to previous state." };
+  } catch (err) {
+    return handleAuthOrError(err);
+  }
 }

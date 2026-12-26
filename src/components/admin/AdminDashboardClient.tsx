@@ -25,6 +25,7 @@ import { AppearanceSection } from "./AppearanceSection";
 import { StorefrontMediaSection } from "./StorefrontMediaSection";
 import { PreviewSection } from "./PreviewSection";
 import { SettingsSection } from "./SettingsSection";
+import { AuditLogSection } from "./AuditLogSection";
 import { LinkModal } from "./LinkModal";
 import { CreateShopModal } from "./CreateShopModal";
 import {
@@ -80,6 +81,10 @@ const TAB_TITLES: Record<AdminTab, { title: string; subtitle: string }> = {
   settings: {
     title: "Settings",
     subtitle: "Shop administrators, backups, and lifecycle",
+  },
+  audit: {
+    title: "Audit Log & Rollback",
+    subtitle: "Immutable admin activity trail and safe config rollbacks",
   },
 };
 
@@ -694,6 +699,12 @@ export function AdminDashboardClient({
                   onAssignAdmin={handleAssignAdmin}
                   onRemoveAdmin={handleRemoveAdmin}
                   onDeleteShop={() => handleDeleteShop(activeShop.profile.id)}
+                />
+              )}
+
+              {activeTab === "audit" && isPlatformOwner && (
+                <AuditLogSection
+                  onRollbackComplete={() => window.location.reload()}
                 />
               )}
             </ErrorBoundary>

@@ -38,7 +38,7 @@ export function PromotionalBanner({
       <div
         className="relative overflow-hidden rounded-3xl shadow-md"
         style={{
-          background: `linear-gradient(135deg, ${primaryColor} 0%, #1F2937 100%)`,
+          backgroundColor: primaryColor || "#1F2937",
         }}
       >
         {hasImage && (
@@ -52,7 +52,7 @@ export function PromotionalBanner({
               onError={() => setImgError(true)}
               className="absolute inset-0 h-full w-full object-cover"
             />
-            <div className="absolute inset-0 bg-gradient-to-r from-black/75 via-black/55 to-black/35" />
+            <div className="absolute inset-0 bg-black/60" />
           </>
         )}
 

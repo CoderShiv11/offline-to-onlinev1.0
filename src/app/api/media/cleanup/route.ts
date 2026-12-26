@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { AdminAuthError, requirePlatformOwner } from "@/lib/auth-server";
+import { logAdminAction } from "@/lib/audit-log";
 import {
   SHOP_MEDIA_BUCKET,
   collectReferencedStoragePaths,
@@ -75,7 +76,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { supabase } = await requirePlatformOwner();
+    const { supabase, user, adminEmail, role } = await requirePlatformOwner();
     const body = (await request.json()) as {
       profileId?: string;
       includeOrphans?: boolean;
@@ -170,6 +171,21 @@ export async function POST(request: NextRequest) {
         await removePendingMediaDeletion(supabase, storagePath);
       }
     }
+
+    await logAdminAction({
+      supabase,
+      actorUserId: user.id,
+      actorEmail: adminEmail,
+      actorRole: role,
+      action: "cleanup_orphaned_media",
+      resourceType: "media",
+      profileId,
+      metadata: {
+        deletedCount,
+        skippedReferencedCount,
+        failedCount: failed.length,
+      },
+    });
 
     return NextResponse.json({
       ok: failed.length === 0,

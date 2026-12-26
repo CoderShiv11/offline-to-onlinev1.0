@@ -38,7 +38,7 @@ export function SafeImage({
       <div
         role="img"
         aria-label={safeAlt}
-        className={`flex items-center justify-center bg-gradient-to-br from-slate-800 to-slate-900 text-amber-300 font-bold select-none ${fallbackClassName} ${className}`}
+        className={`flex items-center justify-center bg-slate-900 text-amber-300 font-bold select-none ${fallbackClassName} ${className}`}
       >
         {fallbackIcon ?? <span>{safeFallback.slice(0, 2).toUpperCase()}</span>}
       </div>

@@ -70,7 +70,7 @@ export function ShopHero({
             : "aspect-[16/9] min-h-[200px] max-h-[420px]"
         }`}
         style={{
-          background: `linear-gradient(135deg, ${primaryColor} 0%, #1F2937 100%)`,
+          backgroundColor: primaryColor || "#1F2937",
         }}
       >
         {showFallback ? (
@@ -130,10 +130,10 @@ export function ShopHero({
               }`}
             />
 
-            {/* Subtle bottom gradient for clean logo overlap */}
+            {/* Subtle bottom overlay for clean logo overlap */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] h-20 bg-gradient-to-t from-black/40 to-transparent"
+              className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] h-16 bg-black/25"
             />
           </>
         )}

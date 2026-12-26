@@ -14,7 +14,7 @@ import {
   ShopProfile,
   ThemeId,
 } from "@/types";
-import { GRADIENT_PRESETS, THEME_PRESETS } from "@/lib/themes";
+import { THEME_PRESETS } from "@/lib/themes";
 import { readAndCompressImage } from "@/lib/imageUpload";
 import { useToast } from "@/context/ToastContext";
 import { LivePhonePreview } from "./LivePhonePreview";
@@ -161,18 +161,22 @@ export function AppearanceSection({
             <h3 className="text-base font-bold text-slate-900">Background</h3>
           </div>
 
-          <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-100 p-1">
+          <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1">
             {(
               [
                 { id: "solid", label: "Solid Color" },
-                { id: "gradient", label: "Gradient" },
                 { id: "image", label: "Image" },
               ] as { id: BackgroundType; label: string }[]
             ).map((opt) => (
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => onUpdateAppearance({ backgroundType: opt.id })}
+                onClick={() =>
+                  onUpdateAppearance({
+                    backgroundType: opt.id,
+                    backgroundGradient: "",
+                  })
+                }
                 className={`rounded-lg py-2 text-xs font-semibold transition-all cursor-pointer ${
                   appearance.backgroundType === opt.id
                     ? "bg-white text-slate-900 shadow-sm"
@@ -191,49 +195,6 @@ export function AppearanceSection({
               fallbackHex="#09090B"
               onChange={(val) => onUpdateAppearance({ backgroundColor: val })}
             />
-          )}
-
-          {appearance.backgroundType === "gradient" && (
-            <div className="space-y-3">
-              <div>
-                <p className="text-xs font-semibold text-slate-700 mb-2">
-                  Quick Gradients
-                </p>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {GRADIENT_PRESETS.map((g) => (
-                    <button
-                      key={g.label}
-                      type="button"
-                      onClick={() =>
-                        onUpdateAppearance({ backgroundGradient: g.value })
-                      }
-                      className="flex items-center gap-2 rounded-xl border border-slate-200 p-2 text-left hover:border-indigo-400 transition-colors cursor-pointer"
-                    >
-                      <span
-                        className="h-6 w-6 rounded-lg shrink-0 border border-black/10"
-                        style={{ background: g.value }}
-                      />
-                      <span className="truncate text-xs font-medium text-slate-700">
-                        {g.label}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Custom CSS Gradient
-                </label>
-                <input
-                  type="text"
-                  value={appearance.backgroundGradient}
-                  onChange={(e) =>
-                    onUpdateAppearance({ backgroundGradient: e.target.value })
-                  }
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-mono text-slate-800 focus:border-indigo-500 focus:outline-none"
-                />
-              </div>
-            </div>
           )}
 
           {appearance.backgroundType === "image" && (

@@ -1,4 +1,5 @@
 import { createClient } from "@/utils/supabase/server";
+import { isAdminSurfaceEnabled } from "@/lib/app-mode";
 import type { AdminRole } from "@/types";
 
 export class AdminAuthError extends Error {
@@ -11,6 +12,13 @@ export class AdminAuthError extends Error {
 }
 
 export async function requireAdminUser() {
+  if (!isAdminSurfaceEnabled()) {
+    throw new AdminAuthError(
+      "Admin operations are disabled on the public storefront.",
+      403
+    );
+  }
+
   const supabase = await createClient();
   const {
     data: { user },
@@ -65,6 +73,21 @@ export async function requireAdminUser() {
     throw new AdminAuthError(
       "Unauthorized: Invalid administrator role assigned to this account.",
       403
+    );
+  }
+
+  const { data: aalData, error: aalError } =
+    await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+  const requireTotp = process.env.REQUIRE_ADMIN_TOTP !== "false";
+  const needsMfa =
+    !aalError &&
+    aalData?.currentLevel !== "aal2" &&
+    (requireTotp || aalData?.nextLevel === "aal2");
+
+  if (needsMfa) {
+    throw new AdminAuthError(
+      "Two-factor authentication (TOTP) verification is required for admin access.",
+      401
     );
   }
 

@@ -1,60 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createPublicClient } from "@/utils/supabase/server";
 import { getSupabasePublicConfig } from "@/utils/supabase/config";
+import {
+  RATE_LIMIT_POLICIES,
+  buildRateLimitHeaders,
+  checkCompoundingRateLimit,
+  getClientIpFromHeaders,
+} from "@/lib/rate-limit";
+import { parseClickPayload } from "@/lib/validation";
 
-const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-// Lightweight in-memory abuse protection per serverless instance
-const ipWindowMap = new Map<string, number[]>();
 const ipLinkCooldownMap = new Map<string, number>();
-
-const WINDOW_MS = 60_000;
-const MAX_REQUESTS_PER_WINDOW = 40;
 const LINK_COOLDOWN_MS = 1_000;
 
-function getClientIp(request: NextRequest): string {
-  const vercelIp = request.headers.get("x-vercel-forwarded-for");
-  if (vercelIp) {
-    return vercelIp.split(",")[0].trim();
-  }
-  const realIp = request.headers.get("x-real-ip")?.trim();
-  if (realIp) {
-    return realIp;
-  }
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    return forwarded.split(",")[0].trim();
-  }
-  return "unknown";
-}
-
-function checkRateLimit(ip: string, linkId: string): boolean {
+function checkLinkCooldown(ip: string, linkId: string): boolean {
   const now = Date.now();
-
-  // Prune old entries periodically to bound memory
-  if (ipWindowMap.size > 2000) {
-    ipWindowMap.clear();
-  }
   if (ipLinkCooldownMap.size > 4000) {
     ipLinkCooldownMap.clear();
   }
-
   const cooldownKey = `${ip}:${linkId}`;
   const lastClicked = ipLinkCooldownMap.get(cooldownKey) ?? 0;
   if (now - lastClicked < LINK_COOLDOWN_MS) {
     return false;
   }
-
-  const timestamps = (ipWindowMap.get(ip) ?? []).filter(
-    (ts) => now - ts < WINDOW_MS
-  );
-  if (timestamps.length >= MAX_REQUESTS_PER_WINDOW) {
-    return false;
-  }
-
-  timestamps.push(now);
-  ipWindowMap.set(ip, timestamps);
   ipLinkCooldownMap.set(cooldownKey, now);
   return true;
 }
@@ -84,16 +51,30 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
   }
 
-  const linkId = typeof body.linkId === "string" ? body.linkId.trim() : "";
-  if (!UUID_REGEX.test(linkId)) {
-    return NextResponse.json({ error: "Invalid linkId." }, { status: 400 });
+  const parsed = parseClickPayload(body);
+  if (!parsed.ok) {
+    return NextResponse.json({ error: parsed.error }, { status: 400 });
+  }
+  const linkId = parsed.linkId;
+
+  const ip = getClientIpFromHeaders(request.headers);
+  const rateLimit = checkCompoundingRateLimit(
+    ip,
+    RATE_LIMIT_POLICIES.publicClicks
+  );
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      {
+        error: `Rate limit exceeded. Try again in ${rateLimit.retryAfterSeconds}s.`,
+      },
+      { status: 429, headers: buildRateLimitHeaders(rateLimit) }
+    );
   }
 
-  const ip = getClientIp(request);
-  if (!checkRateLimit(ip, linkId)) {
+  if (!checkLinkCooldown(ip, linkId)) {
     return NextResponse.json(
       { error: "Rate limit exceeded." },
-      { status: 429 }
+      { status: 429, headers: buildRateLimitHeaders(rateLimit) }
     );
   }
 

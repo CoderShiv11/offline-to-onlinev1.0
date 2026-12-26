@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { AdminAuthError, requirePlatformOwner } from "@/lib/auth-server";
+import { logAdminAction } from "@/lib/audit-log";
 import {
   MediaSlotExclude,
   SHOP_MEDIA_BUCKET,
@@ -95,7 +96,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Only authenticated platform administrators may upload or replace shop images
-    const { supabase } = await requirePlatformOwner();
+    const { supabase, user, adminEmail, role } = await requirePlatformOwner();
 
     if (!(file instanceof File)) {
       return NextResponse.json(
@@ -254,6 +255,19 @@ export async function POST(request: NextRequest) {
     if (username) revalidatePath(`/${username}`);
     revalidatePath("/admin");
 
+    await logAdminAction({
+      supabase,
+      actorUserId: user.id,
+      actorEmail: adminEmail,
+      actorRole: role,
+      action: `upload_${kind}_image`,
+      resourceType: "media",
+      resourceId: filePath,
+      profileId,
+      beforeState: previousUrl ? { url: previousUrl } : null,
+      afterState: { url: publicUrl, path: filePath },
+    });
+
     return NextResponse.json({
       url: publicUrl,
       path: filePath,
@@ -307,7 +321,7 @@ export async function DELETE(request: NextRequest) {
     }
 
     // Only authenticated platform administrators may delete images
-    const { supabase } = await requirePlatformOwner();
+    const { supabase, user, adminEmail, role } = await requirePlatformOwner();
 
     const storagePath = extractShopMediaPath(currentUrl);
     if (storagePath && !isShopScopedStoragePath(storagePath, profileId)) {
@@ -407,6 +421,20 @@ export async function DELETE(request: NextRequest) {
     revalidatePath("/");
     if (prof?.username) revalidatePath(`/${prof.username}`);
     revalidatePath("/admin");
+
+    await logAdminAction({
+      supabase,
+      actorUserId: user.id,
+      actorEmail: adminEmail,
+      actorRole: role,
+      action: `delete_${kind}_image`,
+      resourceType: "media",
+      resourceId: storagePath ?? currentUrl,
+      profileId,
+      beforeState: { url: currentUrl },
+      afterState: null,
+      metadata: { storagePreserved },
+    });
 
     return NextResponse.json({ ok: true, storagePreserved });
   } catch (err) {
